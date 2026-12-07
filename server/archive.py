@@ -56,7 +56,8 @@ def _download(symbol: str, day: str, progress: Progress) -> Path:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    # truststore = use the Windows certificate store (works behind antivirus / company HTTPS inspection)
+    # truststore = use this computer's own certificate store (Windows and macOS: the system store; Linux: the
+    # OpenSSL one). Works behind antivirus / company HTTPS inspection and behind a proxy.
     ssl_ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     with httpx.Client(timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True,
                       verify=ssl_ctx) as client:

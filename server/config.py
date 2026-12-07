@@ -2,7 +2,18 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+
+
+def _data_dir() -> Path:
+    """Downloads and converted days: the data/ folder next to the app, unless ORDERFLOW_DATA_DIR points somewhere
+    else (handy when the disk matters, e.g. ORDERFLOW_DATA_DIR=~/strixcharts-data or a second drive)."""
+    override = os.environ.get("ORDERFLOW_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    return ROOT / "data"
+
+
+DATA_DIR = _data_dir()
 RAW_DIR = DATA_DIR / "raw"            # downloaded zip archives
 DAYS_DIR = DATA_DIR / "days"          # one folder per symbol per day (see store.py)
 OLD_TRADES_DIR = DATA_DIR / "trades"  # m01/m02 format, migrated automatically
