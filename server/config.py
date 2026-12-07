@@ -9,7 +9,10 @@ def _data_dir() -> Path:
     else (handy when the disk matters, e.g. ORDERFLOW_DATA_DIR=~/strixcharts-data or a second drive)."""
     override = os.environ.get("ORDERFLOW_DATA_DIR")
     if override:
-        return Path(override).expanduser().resolve()
+        path = Path(override).expanduser()
+        if not path.is_absolute():
+            path = ROOT / path          # a relative setting means "inside the app folder", wherever we were started
+        return path.resolve()
     return ROOT / "data"
 
 

@@ -31,7 +31,7 @@ def _wsl() -> bool:
 def _run_opener(argv: list[str]) -> bool:
     """Run a browser opener; True when it says it opened something."""
     try:
-        done = subprocess.run(argv, check=False, timeout=15,
+        done = subprocess.run(argv, check=False, timeout=10,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return done.returncode == 0
     except (OSError, subprocess.SubprocessError):

@@ -71,8 +71,8 @@ uv_target() {
   arch="$(uname -m)"
   libc="gnu"
   if [ "$os" = "Linux" ]; then
-    # Alpine and other musl systems need their own build
-    if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ] \
+    # Alpine and other musl systems need their own build (their loader is named ld-musl-<arch>.so.1)
+    if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 \
        || { command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; }; then
       libc="musl"
     fi
@@ -121,7 +121,10 @@ install_uv() {
     expect="$(cut -d' ' -f1 < "$tmp/uv.tar.gz.sha256" 2>/dev/null | tr -d '\r')"
   fi
   got="$(sha256_of "$tmp/uv.tar.gz")"
-  if [ -n "$expect" ] && [ -n "$got" ] && [ "$expect" != "$got" ]; then
+  if [ -z "$expect" ] || [ -z "$got" ]; then
+    # No checksum file, or no tool to compare one with: say so rather than pretend it was checked.
+    say "Could not verify the setup tool download (no checksum to compare it with); continuing."
+  elif [ "$expect" != "$got" ]; then
     say "The setup tool download is damaged (checksum mismatch)."
     say "Tried $url"
     rm -rf "$tmp"
@@ -147,6 +150,11 @@ echo
 if [ -x "$PY" ] && cmp -s "requirements.txt" ".venv/requirements.installed" 2>/dev/null; then
   :
 else
+  # Copied from another computer (a Windows uv, or an arm64 one on an x86_64 machine)? Fetch this machine's.
+  if [ -x "$UV" ] && ! "$UV" --version >/dev/null 2>&1; then
+    say "The setup tool in .tools does not run on this computer; fetching it again..."
+    rm -rf "$TOOLS/uv"
+  fi
   [ -x "$UV" ] || install_uv || fail
 
   # A .venv built on Windows (or on another machine) has no bin/python: start it over.
