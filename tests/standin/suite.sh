@@ -1,5 +1,5 @@
 #!/bin/bash
-# Live mode against a stand-in Binance (Windows, Git Bash, Edge):
+# Live mode against a stand-in Binance (Windows, Git Bash, Edge, or Linux, bash, Chromium/Chrome):
 #   tests/standin/suite.sh <BTCUSDT-aggTrades-2026-11-22.zip> [test ...]
 # The zip is Binance's archive of 2026-11-22 (data.binance.vision); its trades are replayed 12 hours earlier.
 # Tests (all by default):
@@ -12,9 +12,33 @@
 # Needs Python with the app's requirements plus numpy (PY=... to choose it).
 HERE="$(cd "$(dirname "$0")" && pwd)"; ZIP="$1"; shift; cd "$HERE"
 TESTS="${*:-units midnight replay limits fetch safety}"
-export APP_DIR="$(cygpath -m "${TEMP:-/tmp}")/orderflow-standin-app"
+if command -v cygpath >/dev/null 2>&1; then TEMP_DIR="$(cygpath -m "${TEMP:-/tmp}")"; else TEMP_DIR="${TMPDIR:-/tmp}"; fi
+export APP_DIR="${APP_DIR:-$TEMP_DIR/orderflow-standin-app}"
 export STANDIN_SHIFT=1  # the browser's date follows the stand-in's day (see cdp.mjs)
-stop() { powershell -NoProfile -Command "\$ids = netstat -ano | Select-String ':(8780|8790) .*LISTEN' | ForEach-Object { (\$_ -split '\s+')[-1] }; foreach (\$p in \$ids) { Stop-Process -Id \$p -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { \$_.CommandLine -like '*orderflow-standin*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1; sleep 2; }
+# Whatever a previous run left behind: the two ports and the throwaway browsers (their profile folder is
+# "*orderflow-standin*", so the name is enough to find them on any system).
+stop() {
+  if command -v powershell >/dev/null 2>&1; then
+    powershell -NoProfile -Command "\$ids = netstat -ano | Select-String ':(8780|8790) .*LISTEN' | ForEach-Object { (\$_ -split '\s+')[-1] }; foreach (\$p in \$ids) { Stop-Process -Id \$p -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { \$_.CommandLine -like '*orderflow-standin*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1
+  else
+    have_killer=0
+    for port in 8780 8790; do
+      if command -v fuser >/dev/null 2>&1; then
+        have_killer=1; fuser -k "$port/tcp" >/dev/null 2>&1
+      elif command -v lsof >/dev/null 2>&1; then
+        have_killer=1
+        pids="$(lsof -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null)"
+        [ -n "$pids" ] && kill $pids 2>/dev/null
+      fi
+    done
+    # pkill finds the headless browsers (their profile is "*orderflow-standin*"), not the stand-in or the app
+    pkill -f 'orderflow-standin' >/dev/null 2>&1
+    if [ "$have_killer" = 0 ]; then
+      echo "  (no fuser and no lsof here: if test 8780 or 8790 is still taken, stop what holds it by hand)" >&2
+    fi
+  fi
+  sleep 2
+}
 # up <limit> <stand-in args...>
 up() { stop; local limit=$1; shift; (MOCK_LIMIT=$limit ./run.sh "$@" > /dev/null 2>&1 &); sleep 3; for i in $(seq 90); do sleep 1; curl -s localhost:8780/api/health >/dev/null && return; done; }
 for t in $TESTS; do
