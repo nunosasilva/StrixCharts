@@ -18,13 +18,19 @@ StrixCharts is free. If you want to support my work, you can leave a tip at **[k
 
 ## What you need
 
-- A Windows 10 or 11 computer with an internet connection and a web browser (Edge, Chrome or Firefox).
+- A computer with an internet connection and a web browser (Edge, Chrome or Firefox): Windows 10 or 11, or Linux.
+  macOS works too, but is tested less.
 - About 400 MB free disk space to start, plus roughly 5-12 MB for every day of BTC data you look at.
 - Access to Binance from your country (see [Limits](#limits)).
 
-You do not need Python, Node.js or any programming knowledge. You never have to type anything in a terminal.
+You do not need Python, Node.js or any programming knowledge. On Windows you never have to type anything in a
+terminal; on Linux it is one command (`bash start.sh`).
 
 ## Start it
+
+Both systems work the same way: everything stays in the folder you unzip into, and nothing is installed system-wide.
+
+### Windows
 
 1. Download the app as a zip: on [its GitHub page](https://github.com/strix-systems/StrixCharts) click the green **Code** button, then **Download ZIP**.
    Unzip it into a folder of your own, for example `Documents\StrixCharts`. Do not run it from inside the zip.
@@ -43,6 +49,31 @@ no internet connection during the first start: connect and double-click `Start.b
 delete the `.venv` and `.tools` folders next to `Start.bat` and try again.
 
 To remove the app, close the black window and delete the folder. Nothing else was changed on your computer.
+
+### Linux
+
+1. Download the app as a zip the same way (the green **Code** button, then **Download ZIP**) and unzip it into a
+   folder of your own, for example `~/StrixCharts`. Do not run it from inside the zip.
+2. Open a terminal in that folder and run `bash start.sh`.
+   - A zip download does not keep the file's "executable" mark, so `./start.sh` may answer "Permission denied".
+     `bash start.sh` always works; `chmod +x start.sh` (once) makes `./start.sh` work too, and it also works from a
+     file manager ("Run in terminal") once it is executable.
+   - It downloads with `curl` or `wget`, so one of them has to be installed (`sudo apt install curl` on
+     Debian/Ubuntu/Mint, `sudo dnf install curl` on Fedora, `sudo pacman -S curl` on Arch). The script says so if
+     neither is there.
+3. The terminal shows what it is doing. The first start takes a minute or two: it downloads a private copy of Python
+   into this folder (the `.tools` and `.venv` folders, about 300 MB). Later starts take a few seconds.
+4. Your browser opens at **http://localhost:8765** with the app. If it does not, open that address yourself: on a
+   machine without a desktop, in a container, or inside WSL the app cannot always start a browser, and it says so.
+   If another program already uses that address, the app takes the next free one, 8766 and so on, and the terminal
+   shows which.
+5. Keep the terminal open while you use the app. To stop the app, press **Ctrl+C** (or close the terminal).
+
+If something goes wrong, the terminal says what failed in plain words. The usual cause is no internet connection
+during the first start, or no `curl`/`wget`: fix that and run `bash start.sh` again. If it keeps failing, delete the
+`.venv` and `.tools` folders next to `start.sh` and try again.
+
+To remove the app, stop it and delete the folder. Nothing else was changed on your computer.
 
 ## First steps
 
@@ -113,13 +144,32 @@ data to Binance (data.binance.vision for the archive, fapi / fstream.binance.com
 | `data/days/` | The downloaded days, converted (about 4-12 MB per BTC day). Safe to delete: they are downloaded again when needed. |
 | `data/live/` | Trades fetched live for days the archive does not have yet. Deleted by itself once the archive is in. |
 | `data/drawings/` | Your drawings, one file per symbol. Keep this one. |
-| `data/client_errors.log` | Technical details if something failed in the page (helps fixing it). Safe to delete. |
+| `data/client_errors.log` | Technical details if something failed in the page (helps fixing it). Safe to delete; it is capped at about 1 MB, and the older file is kept as `client_errors.log.1`. |
 | `.venv/`, `.tools/` | The private copy of Python made by the first start. Deleted = set up again at the next start. |
 | `web/` | The app the browser loads (ready made). |
 | `server/` | The part that downloads and prepares the data. |
 
 To free disk space, close the app and delete folders inside `data/days`, or the whole `data` folder except
 `data/drawings`.
+
+The `data` folder does not have to stay next to the app: point `ORDERFLOW_DATA_DIR` at another place (a bigger disk,
+an external drive, a network folder) and downloads, converted days, live trades and your drawings are kept there
+instead. Nothing else changes.
+
+Linux and macOS:
+
+```
+ORDERFLOW_DATA_DIR=~/strixcharts-data bash start.sh
+```
+
+Windows, in the same window before starting (or in a copy of `Start.bat` with this line added at the top):
+
+```
+set "ORDERFLOW_DATA_DIR=D:\strixcharts-data"
+```
+
+`ORDERFLOW_PORT=8766` works the same way if you would rather choose the port yourself than have the app pick the
+next free one.
 
 ## Feature guide
 
@@ -276,7 +326,8 @@ npm test          # engine tests, needs the app running with the test days loade
 npm run dev        # live-reload dev server on :5173 (run the Python server too)
 ```
 
-The browser tests drive Microsoft Edge (headless) from its standard install folder.
+The browser tests drive a headless Chromium, Chrome or Edge from its standard install location
+(`CDP_BROWSER=/path/to/browser` picks one by hand); `tests/standin/suite.sh` runs on Windows (Git Bash) and on Linux.
 
 Live tests: `python -m tests.live_hour_test BTCUSDT <day within the last 2 days> <hour>` fetches one hour the live
 way and checks it against the archive. `tests/standin/suite.sh <BTCUSDT-aggTrades-2026-11-22.zip>` runs live mode
@@ -289,7 +340,7 @@ its depth stream), a missed update, a lost change and a symbol switch.
 ## Licence
 
 StrixCharts is free software under the MIT licence: you may use, copy, change and share it. The full text is in
-the `LICENSE` file next to `Start.bat`.
+the `LICENSE` file next to `Start.bat` and `start.sh`.
 
 Charts by [TradingView Lightweight Charts](https://www.tradingview.com/lightweight-charts/) (Apache License 2.0,
 © TradingView, Inc.).
