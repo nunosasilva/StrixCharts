@@ -268,6 +268,9 @@ def vwap_seconds(symbol: str, day: str, p_ref: float) -> pl.DataFrame:
 
 
 # ------------------------------------------------------------------ replay feed
+INT32_MAX = 2 ** 31 - 1     # the feed's timestamps are int32 seconds: 2038-01-19 03:14:07 UTC is the last one
+
+
 def range_decimals(symbol: str, days: list[str]) -> tuple[int, int]:
     """Price and quantity decimals that fit every day (the feed uses one unit size throughout)."""
     metas = [m for _, m in _days_with_meta(symbol, days)]
@@ -282,6 +285,8 @@ def feed_chunk(symbol: str, days: list[str], dp: int, dq: int, t_from: int, t_to
       seconds int32 ts o h l c dhi dlo, uint32 bv sv n no cells   (nSeconds each; cells = price rows in that second)
       cells   int32 p, uint32 b s                          (nCells each)
       big     int32 pmin pmax, uint32 n sell               (nBig each)
+
+    ts is int32 seconds (the browser keeps it in an Int32Array), which lasts until 19 Jan 2038; see feed_bytes.
     """
     from array import array
     from datetime import datetime, timezone
@@ -312,8 +317,16 @@ def units_tag(dp: int, dq: int) -> int:
 
 def feed_bytes(sec: pl.DataFrame, grid: pl.DataFrame, big: pl.DataFrame, have: tuple[int, int], want: tuple[int, int]) -> bytes:
     """seconds / grid / orders (big: columns ts ms, sell, q, n, vwap, pmin, pmax) in units with `have` = (price,
-    quantity) decimals -> the browser's binary feed in units with `want` decimals."""
+    quantity) decimals -> the browser's binary feed in units with `want` decimals.
+
+    Timestamps go out as int32 seconds because the browser reads them as an Int32Array (engine.ts), so the format
+    ends on 2038-01-19 03:14:07 UTC. Past that this raises a clear ValueError instead of the bare OverflowError the
+    array module would give.
+    """
     from array import array
+
+    if sec.height and int(sec["ts"].max()) > INT32_MAX:
+        raise ValueError("Timestamps after 19 Jan 2038 do not fit the feed format (int32 seconds)")
 
     ps, qs = unit_scale(have[0], want[0], "Prices"), unit_scale(have[1], want[1], "Quantities")
 

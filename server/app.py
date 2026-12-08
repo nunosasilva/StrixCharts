@@ -8,6 +8,7 @@ import uuid
 import json
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -22,6 +23,14 @@ app = FastAPI(title="StrixCharts")
 # ---------------------------------------------------------------- jobs
 # A "prepare" job downloads + converts every missing day in a range, reporting progress.
 _jobs: dict[str, dict] = {}
+JOBS_KEPT = 50          # finished jobs remembered for the progress bar; a long-running server must not pile them up
+
+
+def _prune_jobs() -> None:
+    """Drop the oldest finished jobs beyond JOBS_KEPT. Running ones stay, whatever their number."""
+    finished = [j for j, job in _jobs.items() if job.get("state") != "running"]
+    for j in finished[:max(0, len(_jobs) - JOBS_KEPT)]:
+        _jobs.pop(j, None)
 
 
 class PrepareRequest(BaseModel):
@@ -71,6 +80,7 @@ def prepare(req: PrepareRequest):
     else:
         threading.Thread(target=_run_job, args=(job_id, req.symbol, missing), daemon=True).start()
         _jobs[job_id]["days"] = len(missing)
+    _prune_jobs()
     return _jobs[job_id]
 
 
@@ -415,6 +425,20 @@ async def live_ws(ws: WebSocket, symbol: str, after: int | None = None):
 
 _after_api: "live.Binance | None" = None
 _after_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+AFTER_TTL_S = 30        # how long an answer may be reused
+AFTER_KEPT = 64         # ... and how many days' answers are kept at most (each one holds candle arrays)
+
+
+def _after_store(key: tuple[str, str], at: float, out: dict) -> None:
+    """Remember an answer for AFTER_TTL_S, and forget the ones that are past it (the cache is keyed by day, so
+    browsing many days would otherwise keep every answer for ever)."""
+    for k, (when, _) in list(_after_cache.items()):
+        if at - when >= AFTER_TTL_S:
+            _after_cache.pop(k, None)
+    _after_cache[key] = (at, out)
+    while len(_after_cache) > AFTER_KEPT:      # a burst of requests for different days within the TTL
+        oldest = min(_after_cache, key=lambda k: _after_cache[k][0])
+        _after_cache.pop(oldest, None)
 
 
 @app.get("/api/after_range")
@@ -424,8 +448,9 @@ async def after_range(symbol: str, end: date):
     global _after_api
     if symbol not in SYMBOLS:
         raise HTTPException(400, f"Unknown symbol {symbol}")
+    now_mono = time.monotonic()
     hit = _after_cache.get((symbol, end.isoformat()))
-    if hit and time.monotonic() - hit[0] < 30:
+    if hit and now_mono - hit[0] < AFTER_TTL_S:
         return hit[1]
     t0 = int(datetime(end.year, end.month, end.day, tzinfo=timezone.utc).timestamp() * 1000) + live.DAY
     now = int(time.time() * 1000)
@@ -447,7 +472,7 @@ async def after_range(symbol: str, end: date):
         except Exception as e:  # no answer from Binance: the chart counts only what is loaded
             return {**out, "error": str(e)}
         out = {"interval": interval, "t": [r[0] // 1000 for r in rows], "lo": [float(r[3]) for r in rows], "hi": [float(r[2]) for r in rows]}
-    _after_cache[(symbol, end.isoformat())] = (time.monotonic(), out)
+    _after_store((symbol, end.isoformat()), now_mono, out)
     return out
 
 
@@ -474,6 +499,21 @@ async def book_state(symbol: str, depth: int = 20):
 
 DRAWINGS_DIR = DATA_DIR / "drawings"
 
+ERRORS_LOG = DATA_DIR / "client_errors.log"
+ERRORS_LOG_MAX = 1_000_000      # bytes: at about 1 MB the file is moved to client_errors.log.1 (one older file kept),
+                                # so a server left running for months cannot fill the disk with them
+
+
+def _append_log(path: Path, older: Path, line: str) -> None:
+    """Append one line, rotating the file when it is full."""
+    try:
+        if path.stat().st_size >= ERRORS_LOG_MAX:
+            path.replace(older)
+    except OSError:
+        pass                    # no file yet, or it cannot be rotated: appending is still fine
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
 
 @app.get("/api/drawings")
 def get_drawings(symbol: str):
@@ -481,7 +521,25 @@ def get_drawings(symbol: str):
     if symbol not in SYMBOLS:
         raise HTTPException(400, f"Unknown symbol {symbol}")
     f = DRAWINGS_DIR / f"{symbol}.json"
-    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    if not f.exists():
+        return []
+    try:
+        items = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(items, list):
+            raise ValueError(f"expected a list of drawings, found {type(items).__name__}")
+    except (OSError, ValueError) as e:
+        # A damaged file must not break the page, and it must not be read again on every request. Keep it (it may be
+        # the only copy of the user's drawings), say so in the terminal, and let the chart start empty; the next save
+        # writes a fresh file.
+        aside = DRAWINGS_DIR / f"{symbol}.json.broken"
+        try:
+            f.replace(aside)
+            kept = f"kept as {aside.name}"
+        except OSError:
+            kept = "could not be set aside"
+        print(f"  Could not read the drawings of {symbol} ({type(e).__name__}: {e}); {kept}. Starting without them.")
+        return []
+    return items
 
 
 @app.put("/api/drawings")
@@ -491,7 +549,10 @@ async def put_drawings(symbol: str, request: Request):
     body = await request.body()
     if len(body) > 2_000_000:
         raise HTTPException(413, "Too many drawings")
-    items = json.loads(body)
+    try:
+        items = json.loads(body)
+    except ValueError as e:
+        raise HTTPException(400, f"Expected a JSON list of drawings ({e})")
     if not isinstance(items, list):
         raise HTTPException(400, "Expected a list of drawings")
     DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -512,9 +573,9 @@ class ClientError(BaseModel):
 def client_error(e: ClientError):
     """The page reports what failed in it: kept in data/client_errors.log for finding the cause later."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with open(DATA_DIR / "client_errors.log", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "version": VERSION,
-                            **e.model_dump()}) + "\n")
+    line = json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "version": VERSION,
+                       **e.model_dump()})
+    _append_log(ERRORS_LOG, ERRORS_LOG.with_name("client_errors.log.1"), line)
     return {"ok": True}
 
 
